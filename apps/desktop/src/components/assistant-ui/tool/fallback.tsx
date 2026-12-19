@@ -941,6 +941,10 @@ interface ToolEntryBodyProps {
   view: ToolView
 }
 
+function canCopyToolOutput(copyAction: ToolEntryBodyProps['copyAction']): boolean {
+  return typeof copyAction.text === 'function' || Boolean(copyAction.text)
+}
+
 /** The expanded body of one tool row: preview, diff, search hits, stdout/stderr, raw payload. */
 function ToolEntryBody({
   copy,
@@ -964,7 +968,7 @@ function ToolEntryBody({
   view
 }: ToolEntryBodyProps) {
   const review = isFileEdit && showInlineDiff && view.inlineReview
-  const hasCopyableOutput = typeof copyAction.text === 'function' || Boolean(copyAction.text)
+  const hasCopyableOutput = canCopyToolOutput(copyAction)
 
   return (
     <div

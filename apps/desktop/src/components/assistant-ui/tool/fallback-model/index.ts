@@ -815,8 +815,12 @@ function hasObservationMarker(result: Record<string, unknown>): boolean {
   )
 }
 
+function isObservedEdit(toolName: string, result: Record<string, unknown>): boolean {
+  return toolName === 'edit_file' && hasObservationMarker(result)
+}
+
 function toolPreviewTarget(toolName: string, args: Record<string, unknown>, result: Record<string, unknown>): string {
-  if (toolName === 'edit_file' && hasObservationMarker(result)) {
+  if (isObservedEdit(toolName, result)) {
     return ''
   }
 
@@ -1561,6 +1565,17 @@ export function toolPreviewOutcome(part: ToolPart): { previewTarget: string; sta
   }
 }
 
+function baseToolTitle(part: ToolPart, meta: ToolMeta, status: ToolStatus): string {
+  // Over-budget memory refusals stay amber — don't claim "Saved".
+  const memoryMissed = part.toolName === 'memory' && part.result !== undefined && status !== 'success'
+
+  return part.result === undefined
+    ? meta.pending
+    : memoryMissed
+      ? translateNow('assistant.tool.memoryWriteNoted')
+      : meta.done
+}
+
 export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
   const argsRecord = parseMaybeObject(part.args)
   const resultRecord = toolResultRecord(part)
@@ -1569,15 +1584,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
   // Skip residual error-heuristic text once status is success (stale isError
   // envelope over a landed memory write would otherwise foul the subtitle).
   const error = status === 'success' ? '' : toolErrorText(part, resultRecord)
-  // Over-budget memory refusals stay amber — don't claim "Saved".
-  const memoryMissed = part.toolName === 'memory' && part.result !== undefined && status !== 'success'
-
-  const baseTitle =
-    part.result === undefined
-      ? meta.pending
-      : memoryMissed
-        ? translateNow('assistant.tool.memoryWriteNoted')
-        : meta.done
+  const baseTitle = baseToolTitle(part, meta, status)
 
   const titleParts = dynamicTitle(
     part,
@@ -1631,7 +1638,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
   // field — otherwise the merged `detail` already covers it and double-
   // rendering would duplicate output.
   const hasSplitStreams = rendersAnsi && (Boolean(stdout) || Boolean(stderrRaw))
-  const observedEdit = part.toolName === 'edit_file' && hasObservationMarker(resultRecord)
+  const observedEdit = isObservedEdit(part.toolName, resultRecord)
   const terminalCommand = part.toolName === 'terminal' ? shellCommand(argsRecord) : undefined
   const terminalExitCode = part.toolName === 'terminal' ? numericField(resultRecord, 'exit_code') : undefined
 

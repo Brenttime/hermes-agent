@@ -790,6 +790,10 @@ interface FileDiffPanelProps {
   virtualized?: boolean
 }
 
+function canHighlightDiff(language: string, diff: string, fullText?: string): boolean {
+  return Boolean(language) && !exceedsHighlightBudget(fullText ?? diff)
+}
+
 export function FileDiffPanel({
   className,
   diff,
@@ -821,7 +825,7 @@ export function FileDiffPanel({
   const visibleLineChunks = lineChunks.slice(startChunk, endChunk + 1)
 
   const language = shikiLanguageForFilename(path)
-  const canHighlight = Boolean(language) && !exceedsHighlightBudget(fullText ?? diff)
+  const canHighlight = canHighlightDiff(language, diff, fullText)
   // Edit-tool cards open their diff by default, so a session full of file edits
   // used to tokenize every diff in the loaded window on each switch (seconds of
   // Shiki on the click path). The compact card keeps the plain colored rows
