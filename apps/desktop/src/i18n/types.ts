@@ -3303,6 +3303,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       close: string
       openChanges: string
       openFile: string
+      previousHunk: string
+      nextHunk: string
       stage: string
       unstage: string
       stageAll: string

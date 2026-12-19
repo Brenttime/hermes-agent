@@ -3,10 +3,13 @@
 import * as React from 'react'
 import type { BundledLanguage, ShikiTransformer, ThemedToken } from 'shiki'
 
-import { chunkLines, type LineChunk, useFixedRowWindow } from '@/components/chat/fixed-row-window'
-import { exceedsHighlightBudget, SHIKI_THEME } from '@/components/chat/shiki-highlighter'
+import { chunkLines, type FixedRowWindow, type LineChunk, useFixedRowWindow } from '@/components/chat/fixed-row-window'
+import { exceedsHighlightBudget, SHIKI_COLOR_REPLACEMENTS, SHIKI_THEME } from '@/components/chat/shiki-highlighter'
 import { ErrorBoundary } from '@/components/error-boundary'
+import { Button } from '@/components/ui/button'
+import { Codicon } from '@/components/ui/codicon'
 import { useSeenOnce } from '@/hooks/use-seen-once'
+import { useI18n } from '@/i18n'
 import { shikiLanguageForFilename } from '@/lib/markdown-code'
 import { cn } from '@/lib/utils'
 
@@ -16,7 +19,7 @@ import { cn } from '@/lib/utils'
  *    Shiki, then a per-line transformer paints the add/remove tint on top.
  *  - `DiffLines` is the color-only fallback (no language, over budget, or while
  *    Shiki loads).
- * Both drop git file-headers + `@@` hunk noise and the `+/-` gutter so changes
+ * Compact cards drop git file-headers + `@@` hunk noise and the `+/-` gutter so changes
  * read by color + a 2px gutter accent, the way Cursor does.
  */
 type DiffKind = 'add' | 'context' | 'remove'
@@ -24,15 +27,17 @@ type DiffKind = 'add' | 'context' | 'remove'
 export interface DiffLine {
   kind: DiffKind
   text: string
+  /** Unchanged lines omitted between hunks. Only present on separator rows. */
+  gap?: number
   /** 1-based line number in the old/new file (absent on the "other" side of an
-   *  add/remove, and on hunk-separator blanks). Only used when line numbers are
-   *  shown (the preview's full diff). */
+   *  add/remove, and on hunk-separator blanks). */
   newNo?: number
   oldNo?: number
 }
 
 interface ParsedHunk {
   lines: Array<{ kind: DiffKind; text: string }>
+  newEmpty: boolean
   newStart: number
   oldStart: number
 }
@@ -137,9 +142,9 @@ function parseHunks(diff: string): ParsedHunk[] {
   const hunks: ParsedHunk[] = []
   let active: null | ParsedHunk = null
 
-  for (const line of stripDiffFileHeaders(diff).split('\n')) {
+  for (const line of stripDiffFileHeaders(diff).split(/\r?\n/)) {
     if (line.startsWith('@@')) {
-      const match = /@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+      const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line)
 
       if (!match) {
         active = null
@@ -147,20 +152,28 @@ function parseHunks(diff: string): ParsedHunk[] {
         continue
       }
 
-      active = { oldStart: Number(match[1]), newStart: Number(match[2]), lines: [] }
+      active = { oldStart: Number(match[1]), newStart: Number(match[2]), newEmpty: match[3] === '0', lines: [] }
       hunks.push(active)
 
       continue
     }
 
-    if (!active || line.startsWith('\\')) {
+    if (line.startsWith('diff --git ')) {
+      active = null
+    }
+
+    // Only prefixed lines consume a number. This skips the EOF newline and
+    // the no-newline annotation; inside a hunk even +++i and ---i are edits.
+    if (!active || !/^[+ -]/.test(line)) {
       continue
     }
 
-    active.lines.push({ kind: diffKind(line), text: stripDiffMarker(line) })
+    const kind = line[0] === '+' ? 'add' : line[0] === '-' ? 'remove' : 'context'
+
+    active.lines.push({ kind, text: line.slice(1) })
   }
 
-  return hunks
+  return hunks.filter(hunk => hunk.lines.length > 0)
 }
 
 // Cleaned diff → renderable lines: file-headers + `@@` hunks dropped (a blank
@@ -178,17 +191,18 @@ function parseDiff(diff: string): DiffLine[] {
   }
 
   const out: DiffLine[] = []
-  let emitted = false
-  let oldNo = 1
   let newNo = 1
 
   for (const hunk of hunks) {
-    oldNo = hunk.oldStart
-    newNo = hunk.newStart
+    let oldNo = hunk.oldStart
+    // A zero-length range names the line *before* the deletion.
+    const firstNew = hunk.newStart + Number(hunk.newEmpty)
 
-    if (emitted) {
-      out.push({ kind: 'context', text: '' })
+    if (out.length) {
+      out.push({ kind: 'context', text: '', gap: Math.max(0, firstNew - newNo) })
     }
+
+    newNo = firstNew
 
     for (const line of hunk.lines) {
       const entry: DiffLine = { kind: line.kind, text: line.text }
@@ -203,7 +217,6 @@ function parseDiff(diff: string): DiffLine[] {
       }
 
       out.push(entry)
-      emitted = true
     }
   }
 
@@ -307,19 +320,72 @@ function tokenStyle({ bgColor, color, fontStyle = 0 }: ThemedToken): React.CSSPr
   }
 }
 
-function useThemeName() {
+function useThemeName(enabled: boolean) {
   const current = () => (document.documentElement.classList.contains('dark') ? SHIKI_THEME.dark : SHIKI_THEME.light)
   const [theme, setTheme] = React.useState(current)
 
   React.useEffect(() => {
+    if (!enabled) {
+      return
+    }
+
+    setTheme(current())
     const observer = new MutationObserver(() => setTheme(current()))
 
     observer.observe(document.documentElement, { attributeFilter: ['class'], attributes: true })
 
     return () => observer.disconnect()
-  }, [])
+  }, [enabled])
 
   return theme
+}
+
+function useDiffTokens(lines: DiffLine[], language: string) {
+  const code = React.useMemo(() => (language ? lines.map(line => line.text).join('\n') : ''), [language, lines])
+  const theme = useThemeName(Boolean(language))
+  const [tokens, setTokens] = React.useState<ThemedToken[][] | null>(null)
+
+  React.useEffect(() => {
+    let cancelled = false
+
+    setTokens(null)
+    if (!language) {
+      return
+    }
+
+    // Dynamic import so the multi-MB shiki chunk stays off the cold-start
+    // path — this effect only runs once a highlightable diff is on screen.
+    void import('shiki')
+      .then(({ codeToTokens }) =>
+        codeToTokens(code, { colorReplacements: SHIKI_COLOR_REPLACEMENTS, lang: language as BundledLanguage, theme })
+      )
+      .then(result => {
+        if (!cancelled) {
+          setTokens(result.tokens)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setTokens([])
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [code, language, theme])
+
+  return tokens
+}
+
+function lineContent(line: DiffLine, tokens?: ThemedToken[]) {
+  return tokens?.length
+    ? tokens.map(token => (
+        <span key={token.offset} style={tokenStyle(token)}>
+          {token.content}
+        </span>
+      ))
+    : line.text || ' '
 }
 
 function PreviewDiffRows({
@@ -340,17 +406,10 @@ function PreviewDiffRows({
         <div className="block" key={chunk.start}>
           {chunk.lines.map((line, offset) => {
             const index = chunk.start + offset
-            const rowTokens = tokens?.[index] ?? []
 
             return (
               <span className={cn(PREVIEW_DIFF_LINE_BASE, DIFF_KIND_TINT[line.kind])} key={`${index}-${line.text}`}>
-                {rowTokens.length > 0
-                  ? rowTokens.map((token, tokenIndex) => (
-                      <span key={`${tokenIndex}-${token.offset}`} style={tokenStyle(token)}>
-                        {token.content}
-                      </span>
-                    ))
-                  : line.text || ' '}
+                {lineContent(line, tokens?.[index])}
               </span>
             )
           })}
@@ -376,75 +435,19 @@ function TokenizedDiffBody({
   language: string
   lines: DiffLine[]
 }) {
-  const code = React.useMemo(() => lines.map(line => line.text).join('\n'), [lines])
-  const theme = useThemeName()
-  const [tokens, setTokens] = React.useState<ThemedToken[][] | null>(null)
+  const tokens = useDiffTokens(lines, language)
 
-  React.useEffect(() => {
-    let cancelled = false
-
-    setTokens(null)
-    // Dynamic import so the multi-MB shiki chunk stays off the cold-start
-    // path — this effect only runs once a highlightable diff is on screen.
-    void import('shiki')
-      .then(({ codeToTokens }) => codeToTokens(code, { lang: language as BundledLanguage, theme }))
-      .then(result => {
-        if (!cancelled) {
-          setTokens(result.tokens)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTokens([])
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [code, language, theme])
-
-  if (!tokens) {
-    return chunked ? (
-      <PreviewDiffRows
-        afterLines={afterLines}
-        beforeLines={beforeLines}
-        chunks={chunks ?? chunkLines(lines, PREVIEW_CHUNK_LINES)}
-      />
-    ) : (
-      <DiffBody lines={lines} />
-    )
-  }
-
-  if (chunked) {
-    return (
-      <PreviewDiffRows
-        afterLines={afterLines}
-        beforeLines={beforeLines}
-        chunks={chunks ?? chunkLines(lines, PREVIEW_CHUNK_LINES)}
-        tokens={tokens}
-      />
-    )
+  if (!tokens && !chunked) {
+    return <DiffBody lines={lines} />
   }
 
   return (
-    <>
-      {lines.map((line, index) => {
-        const rowTokens = tokens[index] ?? []
-
-        return (
-          <span className={cn(PREVIEW_DIFF_LINE_BASE, DIFF_KIND_TINT[line.kind])} key={`${index}-${line.text}`}>
-            {rowTokens.length > 0
-              ? rowTokens.map((token, tokenIndex) => (
-                  <span key={`${tokenIndex}-${token.offset}`} style={tokenStyle(token)}>
-                    {token.content}
-                  </span>
-                ))
-              : line.text || ' '}
-          </span>
-        )
-      })}
-    </>
+    <PreviewDiffRows
+      afterLines={afterLines}
+      beforeLines={beforeLines}
+      chunks={chunks ?? chunkLines(lines, PREVIEW_CHUNK_LINES)}
+      tokens={tokens}
+    />
   )
 }
 
@@ -563,6 +566,199 @@ function DiffOverviewRuler({ lines }: { lines: DiffLine[] }) {
   )
 }
 
+const REVIEW_PREVIEW_ROWS = 12
+const REVIEW_CHUNK_LINES = 48
+
+interface InlineReviewProps {
+  actions?: React.ReactNode
+  chunks: Array<LineChunk<DiffLine>>
+  className?: string
+  language: string
+  lines: DiffLine[]
+  rowWindow: FixedRowWindow
+}
+
+// Keep navigation inside this editor. scrollIntoView would also move the
+// transcript, and distant hunks need not even have a DOM node yet.
+function InlineReview({ actions, chunks, className, language, lines, rowWindow }: InlineReviewProps) {
+  const { t } = useI18n()
+  const copy = t.statusStack.coding
+  const id = React.useId()
+  const tokens = useDiffTokens(lines, language)
+  const { afterRows, beforeRows, onScroll, scrollerRef } = rowWindow
+  const [expanded, setExpanded] = React.useState(false)
+  const [selected, setSelected] = React.useState(0)
+  const { columns, starts } = React.useMemo(() => {
+    const starts = [0]
+    let largest = 99
+
+    lines.forEach((line, index) => {
+      if (line.gap != null) {
+        starts.push(index + 1)
+      }
+      largest = Math.max(largest, line.oldNo ?? 0, line.newNo ?? 0)
+    })
+
+    return { columns: `repeat(2, ${String(largest).length + 1}ch) 2.5ch`, starts }
+  }, [lines])
+  const active = Math.min(selected, starts.length - 1)
+  const multiple = starts.length > 1
+  const expandLabel = expanded ? t.common.collapse : t.common.expand
+
+  function jump(step: number) {
+    const next = (active + step + starts.length) % starts.length
+
+    setSelected(next)
+    if (scrollerRef.current) {
+      scrollerRef.current.scrollTop = starts[next] * PREVIEW_LINE_PX
+    }
+  }
+
+  return (
+    <div
+      className={cn(
+        '@container -mx-1.5 -mb-1.5 min-w-0 bg-(--ui-editor-surface-background) text-(--ui-text-secondary)',
+        className
+      )}
+      data-slot="file-diff-panel"
+      onKeyDown={event => {
+        if (multiple && event.key === 'F7' && !event.altKey && !event.metaKey && !event.ctrlKey) {
+          event.preventDefault()
+          event.stopPropagation()
+          jump(event.shiftKey ? -1 : 1)
+        }
+      }}
+    >
+      <div className="flex flex-wrap items-center gap-1 border-b border-(--ui-stroke-tertiary) px-2 py-1 text-xs">
+        <span className={cn('min-w-0 truncate text-(--ui-text-tertiary)', multiple && 'hidden @xs:inline')}>
+          {copy.review}
+        </span>
+        {multiple && (
+          <div className="flex shrink-0 items-center" dir="ltr">
+            <Button
+              aria-controls={id}
+              aria-keyshortcuts="Shift+F7"
+              aria-label={copy.previousHunk}
+              onClick={() => jump(-1)}
+              size="icon-xs"
+              title={`${copy.previousHunk} (Shift+F7)`}
+              type="button"
+              variant="ghost"
+            >
+              <Codicon name="chevron-up" />
+            </Button>
+            <span aria-live="polite" className="px-1 font-mono tabular-nums">
+              {active + 1} / {starts.length}
+            </span>
+            <Button
+              aria-controls={id}
+              aria-keyshortcuts="F7"
+              aria-label={copy.nextHunk}
+              onClick={() => jump(1)}
+              size="icon-xs"
+              title={`${copy.nextHunk} (F7)`}
+              type="button"
+              variant="ghost"
+            >
+              <Codicon name="chevron-down" />
+            </Button>
+          </div>
+        )}
+        <div className="ml-auto flex items-center gap-0.5">
+          {lines.length > REVIEW_PREVIEW_ROWS && (
+            <Button
+              aria-controls={id}
+              aria-expanded={expanded}
+              aria-label={expandLabel}
+              onClick={() => setExpanded(value => !value)}
+              size="xs"
+              title={expandLabel}
+              type="button"
+              variant="ghost"
+            >
+              <Codicon name={expanded ? 'fold' : 'unfold'} />
+              <span className="hidden @xs:inline">{expandLabel}</span>
+            </Button>
+          )}
+          {actions}
+        </div>
+      </div>
+      <div
+        aria-label={copy.review}
+        className="overflow-auto overscroll-x-contain font-mono text-[length:calc(0.75rem*var(--conversation-meta-scale,1))] tabular-nums focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset [tab-size:4]"
+        data-selectable-text="true"
+        dir="ltr"
+        id={id}
+        onScroll={onScroll}
+        ref={scrollerRef}
+        role="region"
+        style={{ maxHeight: expanded ? 'max(20rem, 60vh)' : REVIEW_PREVIEW_ROWS * PREVIEW_LINE_PX }}
+        tabIndex={0}
+      >
+        <div className="w-max min-w-full whitespace-pre">
+          {beforeRows > 0 && <div aria-hidden style={{ height: beforeRows * PREVIEW_LINE_PX }} />}
+          {chunks.map(chunk =>
+            chunk.lines.map((line, offset) => {
+              const index = chunk.start + offset
+
+              if (line.gap != null) {
+                return (
+                  <div
+                    className="h-[20px] bg-(--ui-bg-quaternary) text-(--ui-text-tertiary) select-none"
+                    data-slot="diff-gap"
+                    key={index}
+                  >
+                    <span className="sticky left-0 px-3 text-[0.6875rem] leading-[20px]">
+                      ⋯ {line.gap ? t.install.lines(line.gap) : ''}
+                    </span>
+                  </div>
+                )
+              }
+
+              const rowTokens = tokens?.[index]
+              const current = multiple && starts[active] === index
+
+              return (
+                <div
+                  className={cn('flex h-[20px] leading-[20px]', DIFF_KIND_TINT[line.kind])}
+                  data-diff-kind={line.kind}
+                  key={index}
+                >
+                  <span
+                    className="sticky left-0 shrink-0 bg-(--ui-editor-surface-background) select-none"
+                    data-glass-opaque=""
+                  >
+                    <span
+                      className={cn(
+                        'grid border-l-2 pr-0.5 text-right text-(--ui-text-tertiary)',
+                        DIFF_KIND_TINT[line.kind],
+                        DIFF_KIND_TEXT[line.kind],
+                        current && 'bg-(--ui-accent)/15 font-semibold text-(--ui-text-primary)'
+                      )}
+                      data-slot="diff-gutter"
+                      style={{ gridTemplateColumns: columns }}
+                    >
+                      <span>{line.oldNo}</span>
+                      <span>{line.newNo}</span>
+                      <span className="text-center font-bold">
+                        {line.kind === 'add' ? '+' : line.kind === 'remove' ? '−' : ''}
+                      </span>
+                    </span>
+                  </span>
+                  <span className={cn('pr-4 pl-1.5', !rowTokens?.length && DIFF_KIND_TEXT[line.kind])}>
+                    {lineContent(line, rowTokens)}
+                  </span>
+                </div>
+              )
+            })
+          )}
+          {afterRows > 0 && <div aria-hidden style={{ height: afterRows * PREVIEW_LINE_PX }} />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 interface FileDiffPanelProps {
   /** Override the default (tool-card) box styling — the full-height preview
    *  cancels the bleed/clamp so the diff fills its pane. */
@@ -571,9 +767,10 @@ interface FileDiffPanelProps {
   /** Current file text. When provided, the panel expands hunked diffs into a
    *  full-file view so unchanged lines are preserved between hunks. */
   fullText?: string
+  /** Opt into the editor toolbar and paired gutters for a hunked tool result. */
+  inlineReview?: { actions?: React.ReactNode }
   path?: string
-  /** Render an old/new line-number gutter (the full preview diff). The compact
-   *  tool-card + inline review diff leave this off. */
+  /** Render the full preview’s single line-number gutter. */
   showLineNumbers?: boolean
   /** Window the rows (fixed-row virtualization) WITHOUT a gutter — for a large
    *  diff in a scrolling pane (the review panel), so only visible rows mount
@@ -585,6 +782,7 @@ export function FileDiffPanel({
   className,
   diff,
   fullText,
+  inlineReview,
   path,
   showLineNumbers = false,
   virtualized = false
@@ -594,20 +792,24 @@ export function FileDiffPanel({
     [diff, fullText]
   )
 
-  const lineChunks = React.useMemo(() => chunkLines(lines, PREVIEW_CHUNK_LINES), [lines])
+  const windowed = showLineNumbers || virtualized
+  const review = !windowed && fullText == null ? inlineReview : undefined
+  // A chat can contain many open editors at once, each only a few rows tall.
+  const chunkSize = review ? REVIEW_CHUNK_LINES : PREVIEW_CHUNK_LINES
+  const lineChunks = React.useMemo(() => chunkLines(lines, chunkSize), [lines, chunkSize])
 
-  const { afterRows, beforeRows, endChunk, onScroll, scrollerRef, startChunk } = useFixedRowWindow({
-    overscanRows: PREVIEW_OVERSCAN_LINES,
+  const rowWindow = useFixedRowWindow({
+    overscanRows: review ? REVIEW_CHUNK_LINES : PREVIEW_OVERSCAN_LINES,
     rowPx: PREVIEW_LINE_PX,
-    rowsPerChunk: PREVIEW_CHUNK_LINES,
+    rowsPerChunk: chunkSize,
     totalRows: lines.length
   })
 
+  const { afterRows, beforeRows, endChunk, onScroll, scrollerRef, startChunk } = rowWindow
   const visibleLineChunks = lineChunks.slice(startChunk, endChunk + 1)
 
   const language = shikiLanguageForFilename(path)
   const canHighlight = Boolean(language) && !exceedsHighlightBudget(fullText ?? diff)
-  const windowed = showLineNumbers || virtualized
   // Edit-tool cards open their diff by default, so a session full of file edits
   // used to tokenize every diff in the loaded window on each switch (seconds of
   // Shiki on the click path). The compact card keeps the plain colored rows
@@ -615,6 +817,21 @@ export function FileDiffPanel({
   // the visible rows but still tokenize the whole diff.
   const boxRef = React.useRef<HTMLDivElement>(null)
   const seen = useSeenOnce(boxRef, canHighlight && !windowed)
+
+  if (review) {
+    return (
+      <div className="min-w-0" ref={boxRef}>
+        <InlineReview
+          actions={review.actions}
+          chunks={visibleLineChunks}
+          className={className}
+          language={canHighlight && seen ? language : ''}
+          lines={lines}
+          rowWindow={rowWindow}
+        />
+      </div>
+    )
+  }
 
   // Windowed: we own fixed-height rows and render only the visible chunks, so a
   // large diff never mounts every line (TokenizedDiffBody still tokenizes the
@@ -633,13 +850,14 @@ export function FileDiffPanel({
     <PreviewDiffRows afterLines={afterRows} beforeLines={beforeRows} chunks={visibleLineChunks} />
   )
 
-  const compactBody = !canHighlight || !seen ? (
-    <DiffBody lines={lines} />
-  ) : fullText != null ? (
-    <TokenizedDiffBody language={language} lines={lines} />
-  ) : (
-    <SyntaxDiff language={language} lines={lines} />
-  )
+  const compactBody =
+    !canHighlight || !seen ? (
+      <DiffBody lines={lines} />
+    ) : fullText != null ? (
+      <TokenizedDiffBody language={language} lines={lines} />
+    ) : (
+      <SyntaxDiff language={language} lines={lines} />
+    )
 
   if (!windowed) {
     return (

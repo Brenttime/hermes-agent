@@ -3075,6 +3075,8 @@ export const ruOverrides = {
       close: 'Закрыть',
       openChanges: 'Открыть изменения',
       openFile: 'Открыть файл',
+      previousHunk: 'Предыдущий блок изменений',
+      nextHunk: 'Следующий блок изменений',
       stage: 'Добавить в индекс',
       unstage: 'Убрать из индекса',
       stageAll: 'Добавить всё в индекс',

@@ -18,6 +18,7 @@ import {
   useState
 } from 'react'
 
+import { useComposerScope } from '@/app/chat/composer/scope'
 import { useSessionView } from '@/app/chat/session-view'
 import { AnsiText } from '@/components/assistant-ui/ansi-text'
 import { MarkdownImage } from '@/components/assistant-ui/markdown-text'
@@ -45,14 +46,17 @@ import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { ToolIcon } from '@/components/ui/tool-icon'
 import { useI18n } from '@/i18n'
 import { connectorCalls, mcpTargets } from '@/lib/connector-tools'
+import { desktopGit } from '@/lib/desktop-git'
 import { PrettyLink, LinkifiedText as SharedLinkifiedText, urlSlugTitleLabel } from '@/lib/external-link'
 import { AlertCircle, CheckCircle2 } from '@/lib/icons'
+import { isUnderPath, isWindowsAbsolutePath } from '@/lib/path-compare'
 import { isVisibleWhenWorkFolded } from '@/lib/tool-render-class'
 import { toolResultRecord } from '@/lib/tool-result-metadata'
 import { type EnterAnimationRef, useEnterAnimation } from '@/lib/use-enter-animation'
 import { cn } from '@/lib/utils'
 import { recordPreviewArtifact } from '@/store/preview-status'
 import { sessionCommandApprovalPending } from '@/store/prompts'
+import { openReviewForPath } from '@/store/review'
 import { usePortalShell } from '@/store/shell-variant'
 import { $showToolActivity } from '@/store/tool-activity'
 import { $toolRowDismissed, dismissToolRow } from '@/store/tool-dismiss'
@@ -918,6 +922,43 @@ function ToolDetailBody({ detailSections, fullHeight, maxRenderChars, renderDeta
   )
 }
 
+// Same path navigation as ChangedFilesCard: only a click asks the native
+// review pane to match a file in this session's working tree. Never open a
+// URL, infer a target from patch contents, or cross gateway ownership.
+function ReviewFileAction({ path }: { path: string }) {
+  const { t } = useI18n()
+  const session = useSessionView()
+  const cwd = useStore(session.$cwd)
+  const scope = useComposerScope()
+  const absolute = path.startsWith('/') || isWindowsAbsolutePath(path)
+
+  if (
+    !cwd ||
+    !path ||
+    scope.connectionId ||
+    !desktopGit()?.review ||
+    /[\r\n\0]|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(path) ||
+    (absolute ? !isUnderPath(cwd, path) : /^[\w+.-]+:/.test(path))
+  ) {
+    return null
+  }
+
+  const label = t.statusStack.coding.openFile
+
+  return (
+    <Button
+      aria-label={label}
+      onClick={() => void openReviewForPath(path, session.kind === 'primary' ? null : cwd, scope.target)}
+      size="icon-xs"
+      title={label}
+      type="button"
+      variant="ghost"
+    >
+      <Codicon name="go-to-file" />
+    </Button>
+  )
+}
+
 interface ToolEntryBodyProps {
   copy: ToolStatusCopy
   copyAction: { label: string; text: string | (() => Promise<string>) }
@@ -962,6 +1003,7 @@ function ToolEntryBody({
   toolViewMode,
   view
 }: ToolEntryBodyProps) {
+  const review = isFileEdit && showInlineDiff && view.inlineReview
   const hasCopyableOutput = typeof copyAction.text === 'function' || Boolean(copyAction.text)
 
   return (
@@ -969,7 +1011,7 @@ function ToolEntryBody({
       className="relative grid grid-cols-1 w-full min-w-0 max-w-full gap-1.5 overflow-hidden p-1.5"
       data-slot="tool-entry-body"
     >
-      {hasCopyableOutput && (
+      {hasCopyableOutput && !review && (
         <CopyButton
           appearance="inline"
           className="absolute right-4 top-1.5 z-10 h-5 gap-0 rounded-md px-1 opacity-5 transition-opacity group-hover/tool-block:opacity-100 hover:opacity-100 focus-visible:opacity-100"
@@ -1002,7 +1044,31 @@ function ToolEntryBody({
         </div>
       )}
       {showInlineDiff && (
-        <FileDiffPanel className="-mt-1.5" diff={view.inlineDiff} path={isFileEdit ? view.subtitle : undefined} />
+        <FileDiffPanel
+          className="-mt-1.5"
+          diff={view.inlineDiff}
+          inlineReview={
+            review
+              ? {
+                  actions: (
+                    <>
+                      <ReviewFileAction path={review.path} />
+                      {hasCopyableOutput && (
+                        <CopyButton
+                          appearance="icon"
+                          buttonSize="icon-xs"
+                          label={copyAction.label}
+                          stopPropagation
+                          text={copyAction.text}
+                        />
+                      )}
+                    </>
+                  )
+                }
+              : undefined
+          }
+          path={isFileEdit ? view.subtitle : undefined}
+        />
       )}
       {showDetail && !showPayload && (
         <ToolDetailBody

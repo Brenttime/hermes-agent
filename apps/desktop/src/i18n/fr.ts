@@ -4301,6 +4301,8 @@ export const frOverrides = {
       close: 'Fermer',
       openChanges: 'Ouvrir les modifications',
       openFile: 'Ouvrir le fichier',
+      previousHunk: 'Bloc précédent',
+      nextHunk: 'Bloc suivant',
       stage: 'Mettre en zone de préparation',
       unstage: 'Retirer de la zone de préparation',
       stageAll: 'Tout mettre en zone de préparation',

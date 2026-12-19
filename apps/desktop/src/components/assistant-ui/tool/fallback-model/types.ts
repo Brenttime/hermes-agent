@@ -46,6 +46,7 @@ export interface ToolView {
   icon?: string
   imageUrl?: string
   inlineDiff: string
+  inlineReview?: { path: string }
   previewTarget?: string
   /** Set for tools whose output naturally contains ANSI escape codes
    *  (terminal/execute_code) so the renderer knows to run them through

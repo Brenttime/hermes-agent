@@ -310,6 +310,8 @@ export const arChat = {
       close: 'إغلاق',
       openChanges: 'فتح التغييرات',
       openFile: 'فتح الملف',
+      previousHunk: 'كتلة التغييرات السابقة',
+      nextHunk: 'كتلة التغييرات التالية',
       stage: 'إدراج',
       unstage: 'إلغاء الإدراج',
       stageAll: 'إدراج الكل',

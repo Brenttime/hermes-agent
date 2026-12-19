@@ -3863,6 +3863,8 @@ export const en: Translations = {
       close: 'Close',
       openChanges: 'Open changes',
       openFile: 'Open file',
+      previousHunk: 'Previous hunk',
+      nextHunk: 'Next hunk',
       stage: 'Stage',
       unstage: 'Unstage',
       stageAll: 'Stage all',

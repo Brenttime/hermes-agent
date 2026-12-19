@@ -54,11 +54,16 @@ export interface DiffLineStats {
 export function countDiffLineStats(diff: string): DiffLineStats {
   let added = 0
   let removed = 0
+  let inHunk = false
 
   for (const line of diff.split('\n')) {
-    if (line.startsWith('+') && !line.startsWith('+++')) {
+    if (line.startsWith('@@')) {
+      inHunk = true
+    } else if (line.startsWith('diff --git ')) {
+      inHunk = false
+    } else if (line.startsWith('+') && (inHunk || !line.startsWith('+++'))) {
       added += 1
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
+    } else if (line.startsWith('-') && (inHunk || !line.startsWith('---'))) {
       removed += 1
     }
   }
@@ -66,12 +71,15 @@ export function countDiffLineStats(diff: string): DiffLineStats {
   return { added, removed }
 }
 
-export function fileEditPath(args: Record<string, unknown>, result: Record<string, unknown>): string {
+function explicitEditPath(args: Record<string, unknown>, result: Record<string, unknown>): string {
   return (
     firstStringField(args, ['path', 'file', 'filepath']) ||
-    firstStringField(result, ['path', 'file', 'filepath', 'resolved_path']) ||
-    htmlPathFromInlineDiff(firstStringField(result, ['inline_diff', 'diff']))
+    firstStringField(result, ['path', 'file', 'filepath', 'resolved_path'])
   )
+}
+
+export function fileEditPath(args: Record<string, unknown>, result: Record<string, unknown>): string {
+  return explicitEditPath(args, result) || htmlPathFromInlineDiff(firstStringField(result, ['inline_diff', 'diff']))
 }
 
 export function fileEditBasename(path: string): string {
@@ -766,7 +774,21 @@ const NON_DELIVERABLE_TOOLS = new Set([
   'search_files'
 ])
 
+// This is an observation, not an artifact to preview. Only recognize the
+// receipt's first line, never a string inside a patch or a job id on its own.
+const OBSERVED_EDIT = /^Freehand · observed worktree change · \S+[^\r\n]*(?:\r?\n|$)/
+
+function hasObservationMarker(result: Record<string, unknown>): boolean {
+  return [result.inline_diff, result.diff, result.message, result.summary, result.preview].some(
+    value => typeof value === 'string' && OBSERVED_EDIT.test(value)
+  )
+}
+
 function toolPreviewTarget(toolName: string, args: Record<string, unknown>, result: Record<string, unknown>): string {
+  if (toolName === 'edit_file' && hasObservationMarker(result)) {
+    return ''
+  }
+
   if (toolName === 'tool_call') {
     const calls = Array.isArray(args.calls) ? args.calls : [args]
     const call = parseMaybeObject(calls[0])
@@ -859,6 +881,11 @@ export function inlineDiffFromResult(result: unknown): string {
     const value = record[key]
 
     if (typeof value === 'string' && value.trim()) {
+      // A space alone is a real context line; trim() would lose it at EOF.
+      if (hasObservationMarker(record)) {
+        return stripAnsi(value).replace(OBSERVED_EDIT, '').replace(/[\r\n]+$/, '')
+      }
+
       return stripInlineDiffChrome(value)
     }
   }
@@ -1573,6 +1600,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
   // field — otherwise the merged `detail` already covers it and double-
   // rendering would duplicate output.
   const hasSplitStreams = rendersAnsi && (Boolean(stdout) || Boolean(stderrRaw))
+  const observedEdit = part.toolName === 'edit_file' && hasObservationMarker(resultRecord)
   const terminalCommand = part.toolName === 'terminal' ? shellCommand(argsRecord) : undefined
   const terminalExitCode = part.toolName === 'terminal' ? numericField(resultRecord, 'exit_code') : undefined
 
@@ -1582,8 +1610,12 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
     detailLabel: error ? 'Error details' : toolDetailLabel(part.toolName),
     durationLabel: durationLabel(resultRecord),
     icon: meta.icon,
-    imageUrl: toolImageUrl(argsRecord, resultRecord),
+    imageUrl: observedEdit ? '' : toolImageUrl(argsRecord, resultRecord),
     inlineDiff,
+    inlineReview:
+      observedEdit && status === 'success' && /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m.test(inlineDiff)
+        ? { path: explicitEditPath(argsRecord, resultRecord) }
+        : undefined,
     previewTarget: toolPreviewTarget(part.innerToolName || part.toolName, argsRecord, resultRecord),
     rendersAnsi: rendersAnsi || undefined,
     searchQuery: searchQuery || undefined,

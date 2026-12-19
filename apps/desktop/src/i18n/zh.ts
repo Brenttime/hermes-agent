@@ -3743,6 +3743,8 @@ export const zhOverrides = {
       close: '关闭',
       openChanges: '打开更改',
       openFile: '打开文件',
+      previousHunk: '上一个更改块',
+      nextHunk: '下一个更改块',
       stage: '暂存',
       unstage: '取消暂存',
       stageAll: '全部暂存',

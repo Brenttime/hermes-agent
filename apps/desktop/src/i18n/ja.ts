@@ -2849,6 +2849,8 @@ export const jaOverrides = {
       close: '閉じる',
       openChanges: '変更を開く',
       openFile: 'ファイルを開く',
+      previousHunk: '前の変更箇所',
+      nextHunk: '次の変更箇所',
       stage: 'ステージ',
       unstage: 'ステージ解除',
       stageAll: 'すべてステージ',

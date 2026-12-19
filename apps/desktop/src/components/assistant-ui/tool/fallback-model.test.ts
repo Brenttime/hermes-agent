@@ -290,6 +290,24 @@ describe('buildToolView file edit diffs', () => {
     expect(inlineDiffFromResult({ diff: patchDiff })).toBe(patchDiff)
   })
 
+  it('only promotes marked edit_file receipts and never previews their paths as artifacts', () => {
+    const marker = 'Freehand · observed worktree change · job-private'
+    const result = { success: true, path: '/repo/demo.html', diff: `${marker}\n${patchDiff}\n ` }
+    const edit = part({ toolName: 'edit_file', result })
+    const diff = inlineDiffFromResult(result)
+
+    expect(diff).toBe(`${patchDiff}\n `)
+    expect(buildToolView(edit, diff).inlineReview).toEqual({ path: '/repo/demo.html' })
+    expect(toolPreviewOutcome(edit).previewTarget).toBe('')
+    expect(buildToolView({ ...edit, toolName: 'patch' }, diff).inlineReview).toBeUndefined()
+    expect(
+      buildToolView({ ...edit, result: { diff: `${patchDiff}\n+${marker}` } }, patchDiff).inlineReview
+    ).toBeUndefined()
+    expect(
+      buildToolView({ ...edit, result: { message: marker, inline_diff: patchDiff } }, patchDiff).inlineReview
+    ).toBeTruthy()
+  })
+
   it('suppresses raw patch args when a diff is available', () => {
     const view = buildToolView(
       part({
@@ -566,6 +584,10 @@ describe('prettyJson caps serialized result size', () => {
 })
 
 describe('countDiffLineStats', () => {
+  it('counts changed lines beginning with increment or decrement operators inside hunks', () => {
+    expect(countDiffLineStats('--- a/x\n+++ b/x\n@@ -1 +1 @@\n---i\n+++i')).toEqual({ added: 1, removed: 1 })
+  })
+
   it('counts added and removed lines', () => {
     expect(countDiffLineStats(`--- a/x\n+++ b/x\n@@\n-old\n+new\n context\n+another`)).toEqual({ added: 2, removed: 1 })
   })

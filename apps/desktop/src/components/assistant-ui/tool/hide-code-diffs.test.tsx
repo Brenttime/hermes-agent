@@ -1,7 +1,10 @@
 import type { ThreadMessage } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import * as git from '@/lib/desktop-git'
+import * as review from '@/store/review'
+import { $currentCwd } from '@/store/session'
 import { $hideCodeDiffs, $toolDisclosureStates, setHideCodeDiffs, setToolViewMode } from '@/store/tool-view'
 
 import { assistantMessage, stubThreadEnvironment, stubThreadViewportSize, ThreadRuntime } from '../test-utils'
@@ -12,7 +15,7 @@ stubThreadViewportSize()
 
 const diff = '--- a/demo.ts\n+++ b/demo.ts\n@@ -1 +1,2 @@\n-beforeEdit\n+afterEdit\n+addedLine'
 
-function editMessage(toolName: string, failed = false): ThreadMessage {
+function editMessage(toolName: string, failed = false, inlineDiff = diff): ThreadMessage {
   return {
     ...assistantMessage(),
     content: [
@@ -24,7 +27,7 @@ function editMessage(toolName: string, failed = false): ThreadMessage {
         argsText: '{}',
         result: failed
           ? { success: false, error: 'File is read-only' }
-          : { success: true, path: '/repo/demo.ts', inline_diff: diff }
+          : { success: true, path: '/repo/demo.ts', inline_diff: inlineDiff }
       }
     ]
   } as ThreadMessage
@@ -94,4 +97,35 @@ it('still discloses failed edits when code diffs are hidden', async () => {
   fireEvent.click(toggle)
   expect(await screen.findByText('File is read-only')).toBeTruthy()
   expect(container.textContent).not.toContain('afterEdit')
+})
+
+it('mounts the richer review only for a visible observed edit and keeps the receipt out of code', async () => {
+  const cwd = $currentCwd.get()
+  $currentCwd.set('/repo')
+  const bridge = vi.spyOn(git, 'desktopGit').mockReturnValue({ review: {} } as ReturnType<typeof git.desktopGit>)
+  const open = vi.spyOn(review, 'openReviewForPath').mockResolvedValue(undefined)
+
+  try {
+    const observed = `Freehand · observed worktree change · job-private\n${diff}`
+    const { container } = render(
+      <ThreadRuntime messages={[editMessage('edit_file', false, observed)]}>
+        <Thread />
+      </ThreadRuntime>
+    )
+
+    await waitFor(() => expect(container.querySelectorAll('[data-slot="diff-gutter"]')).toHaveLength(3))
+    expect(container.textContent).not.toContain('job-private')
+    expect(container.textContent).toContain('afterEdit')
+    expect(open).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open file' }))
+    expect(open).toHaveBeenCalledWith('/repo/demo.ts', null, 'main')
+    act(() => setHideCodeDiffs(true))
+    await waitFor(() => expect(container.querySelector('[data-slot="file-diff-panel"]')).toBeNull())
+    expect(container.textContent).not.toContain('afterEdit')
+  } finally {
+    cleanup()
+    open.mockRestore()
+    bridge.mockRestore()
+    $currentCwd.set(cwd)
+  }
 })

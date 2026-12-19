@@ -333,6 +333,8 @@ export const zhHantChat = {
       close: '關閉',
       openChanges: '開啟變更',
       openFile: '開啟檔案',
+      previousHunk: '上一個變更區塊',
+      nextHunk: '下一個變更區塊',
       stage: '暫存',
       unstage: '取消暫存',
       stageAll: '全部暫存',

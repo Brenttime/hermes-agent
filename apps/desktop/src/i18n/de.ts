@@ -4292,6 +4292,8 @@ export const deOverrides = {
       close: 'Schließen',
       openChanges: 'Änderungen öffnen',
       openFile: 'Datei öffnen',
+      previousHunk: 'Vorheriger Änderungsblock',
+      nextHunk: 'Nächster Änderungsblock',
       stage: 'Stagen',
       unstage: 'Unstagen',
       stageAll: 'Alles stagen',

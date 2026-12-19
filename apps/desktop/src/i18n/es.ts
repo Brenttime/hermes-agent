@@ -4283,6 +4283,8 @@ export const esOverrides = {
       close: 'Cerrar',
       openChanges: 'Abrir cambios',
       openFile: 'Abrir archivo',
+      previousHunk: 'Bloque anterior',
+      nextHunk: 'Bloque siguiente',
       stage: 'Preparar',
       unstage: 'Quitar de preparación',
       stageAll: 'Preparar todo',
