@@ -375,6 +375,7 @@ export const arAssistant = {
       copyUrl: 'نسخ الرابط',
       copyResults: 'نسخ النتائج',
       copyQuery: 'نسخ الاستعلام',
+      copyDiff: 'نسخ الفرق',
       copyFile: 'نسخ الملف',
       copyPath: 'نسخ المسار',
       failedCalls: (count: number) => `عدد استدعاءات الأدوات الفاشلة: ${count}`,

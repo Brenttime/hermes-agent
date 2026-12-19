@@ -5468,6 +5468,7 @@ export const frOverrides = {
       copyUrl: "Copier l'URL",
       copyResults: 'Copier les résultats',
       copyQuery: 'Copier la requête',
+      copyDiff: 'Copier le diff',
       copyFile: 'Copier le fichier',
       copyPath: 'Copier le chemin',
       failedCalls: count => `${count} appel${count === 1 ? '' : 's'} d'outil en échec`,

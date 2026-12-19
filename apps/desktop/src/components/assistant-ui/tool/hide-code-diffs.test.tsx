@@ -2,13 +2,20 @@ import type { ThreadMessage } from '@assistant-ui/react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import * as git from '@/lib/desktop-git'
-import * as review from '@/store/review'
-import { $currentCwd } from '@/store/session'
+import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from '@/app/chat/composer/scope'
+import { PRIMARY_SESSION_VIEW, SessionViewProvider } from '@/app/chat/session-view'
+import { upsertToolPart } from '@/lib/chat-messages'
+import { toRuntimeMessage } from '@/lib/chat-runtime'
+import * as clipboard from '@/lib/clipboard'
+import * as fs from '@/lib/desktop-fs'
+import * as preview from '@/store/preview'
+import { $activeSessionId, $connection, $currentCwd, $selectedStoredSessionId } from '@/store/session'
 import { $hideCodeDiffs, $toolDisclosureStates, setHideCodeDiffs, setToolViewMode } from '@/store/tool-view'
 
 import { assistantMessage, stubThreadEnvironment, stubThreadViewportSize, ThreadRuntime } from '../test-utils'
 import { Thread } from '../thread'
+
+import { observedFileTarget } from './observed-file-action'
 
 stubThreadEnvironment()
 stubThreadViewportSize()
@@ -99,33 +106,119 @@ it('still discloses failed edits when code diffs are hidden', async () => {
   expect(container.textContent).not.toContain('afterEdit')
 })
 
-it('mounts the richer review only for a visible observed edit and keeps the receipt out of code', async () => {
+it('opens the current source only on click for the active primary owner and copies just the patch', async () => {
   const cwd = $currentCwd.get()
-  $currentCwd.set('/repo')
-  const bridge = vi.spyOn(git, 'desktopGit').mockReturnValue({ review: {} } as ReturnType<typeof git.desktopGit>)
-  const open = vi.spyOn(review, 'openReviewForPath').mockResolvedValue(undefined)
-
-  try {
-    const observed = `Freehand · observed worktree change · job-private\n${diff}`
-    const { container } = render(
-      <ThreadRuntime messages={[editMessage('edit_file', false, observed)]}>
+  const connection = $connection.get()
+  const runtime = $activeSessionId.get()
+  const stored = $selectedStoredSessionId.get()
+  const read = vi.spyOn(fs, 'readDesktopFileText')
+  const open = vi.spyOn(preview, 'openPreview').mockImplementation(() => {})
+  const copy = vi.spyOn(clipboard, 'writeClipboardText').mockResolvedValue(undefined)
+  const scope = { ...MAIN_COMPOSER_SCOPE, connectionId: 'web', profile: 'default' }
+  const patch = diff.replaceAll('demo.ts', 'trail.py') + '\n'
+  const context = 'Freehand · observed worktree change · job-private'
+  const args = { path: 'trail.py', source: 'freehand', observation_only: true, job_id: 'job-private' }
+  const inline_diff = `${context}\n${patch}`
+  const message = toRuntimeMessage({
+    id: 'live',
+    role: 'assistant',
+    pending: false,
+    parts: upsertToolPart(
+      [],
+      {
+        tool_id: 'edit',
+        name: 'edit_file',
+        args,
+        context,
+        inline_diff,
+        result: JSON.stringify({ ...args, inline_diff, summary: context })
+      },
+      'complete'
+    )
+  })
+  const thread = (owner = scope) => (
+    <ComposerScopeProvider value={owner}>
+      <ThreadRuntime messages={[message]}>
         <Thread />
       </ThreadRuntime>
-    )
+    </ComposerScopeProvider>
+  )
+
+  try {
+    $connection.set({ connectionId: 'web', mode: 'remote' } as NonNullable<typeof connection>)
+    $currentCwd.set('/repo')
+    $activeSessionId.set('runtime')
+    $selectedStoredSessionId.set('stored')
+    const { container, rerender } = render(thread())
 
     await waitFor(() => expect(container.querySelectorAll('[data-slot="diff-gutter"]')).toHaveLength(3))
     expect(container.textContent).not.toContain('job-private')
     expect(container.textContent).toContain('afterEdit')
+    expect(screen.queryByRole('button', { name: 'Copy file' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy diff' }))
+    expect(copy).toHaveBeenCalledWith(patch)
     expect(open).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Open file' }))
-    expect(open).toHaveBeenCalledWith('/repo/demo.ts', null, 'main')
+    expect(read).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Open file'))
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'file',
+        path: '/repo/trail.py',
+        previewKind: 'text',
+        url: 'file:///repo/trail.py'
+      }),
+      'stored',
+      'runtime',
+      'default',
+      'web'
+    )
+    rerender(<SessionViewProvider value={{ ...PRIMARY_SESSION_VIEW, kind: 'tile' }}>{thread()}</SessionViewProvider>)
+    expect(screen.queryByText('Open file')).toBeNull()
+    rerender(thread({ ...scope, connectionId: 'other' }))
+    expect(screen.queryByText('Open file')).toBeNull()
+    rerender(thread({ ...scope, profile: 'other' }))
+    expect(screen.queryByText('Open file')).toBeNull()
     act(() => setHideCodeDiffs(true))
     await waitFor(() => expect(container.querySelector('[data-slot="file-diff-panel"]')).toBeNull())
     expect(container.textContent).not.toContain('afterEdit')
   } finally {
     cleanup()
+    read.mockRestore()
     open.mockRestore()
-    bridge.mockRestore()
+    copy.mockRestore()
+    $activeSessionId.set(runtime)
+    $selectedStoredSessionId.set(stored)
     $currentCwd.set(cwd)
+    $connection.set(connection)
+  }
+})
+
+it('allows only explicit, contained source targets without resolving URLs or probing unknown files', () => {
+  expect(observedFileTarget('/repo/src/a.ts', '/repo')?.path).toBe('/repo/src/a.ts')
+  expect(observedFileTarget('src/a.ts', 'C:/repo')?.path).toBe('C:/repo/src/a.ts')
+  expect(observedFileTarget('a.py', '')).toBeNull()
+  for (const path of [
+    '',
+    '/repo2/a.ts',
+    'https://site/a.py',
+    'file:///repo/x.py',
+    '//host/a.py',
+    '../a.py',
+    'src/../a.py',
+    'src\\..\\a.py',
+    '%2e%2e/a.py',
+    'a.py\nb.py',
+    'a.html',
+    'a.svg',
+    'a.pdf',
+    'a.md',
+    'a.bin',
+    '.env',
+    'a.png',
+    'a.exe',
+    'a.unknown',
+    'C:/repo/a.py'
+  ]) {
+    expect(observedFileTarget(path, '/repo'), path).toBeNull()
   }
 })

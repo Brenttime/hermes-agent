@@ -3911,6 +3911,7 @@ export const ruOverrides = {
       copyUrl: 'Копировать URL',
       copyResults: 'Копировать результаты',
       copyQuery: 'Копировать запрос',
+      copyDiff: 'Копировать изменения',
       copyFile: 'Копировать файл',
       copyPath: 'Копировать путь',
       failedCalls: (count: number) => `Вызовов с ошибкой: ${count}`,

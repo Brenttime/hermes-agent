@@ -79,7 +79,24 @@ function explicitEditPath(args: Record<string, unknown>, result: Record<string, 
 }
 
 export function fileEditPath(args: Record<string, unknown>, result: Record<string, unknown>): string {
-  return explicitEditPath(args, result) || htmlPathFromInlineDiff(firstStringField(result, ['inline_diff', 'diff']))
+  const explicit = explicitEditPath(args, result)
+
+  if (explicit) {
+    return explicit
+  }
+
+  if (hasObservationMarker(result)) {
+    // Live tool.complete folds display context/preview into args; preview can
+    // also survive only in toolResultMetadata. Accept a whole path token,
+    // never a caption, truncated label, or anything parsed out of the patch.
+    const display = [args.preview, result.preview, args.context].find(
+      value => typeof value === 'string' && /^(?!.*\.\.\.)[\w./\\:-]+\.\w+$/.test(value)
+    )
+
+    return typeof display === 'string' ? display : ''
+  }
+
+  return htmlPathFromInlineDiff(firstStringField(result, ['inline_diff', 'diff']))
 }
 
 export function fileEditBasename(path: string): string {
@@ -883,7 +900,7 @@ export function inlineDiffFromResult(result: unknown): string {
     if (typeof value === 'string' && value.trim()) {
       // A space alone is a real context line; trim() would lose it at EOF.
       if (hasObservationMarker(record)) {
-        return stripAnsi(value).replace(OBSERVED_EDIT, '').replace(/[\r\n]+$/, '')
+        return stripAnsi(value).replace(OBSERVED_EDIT, '')
       }
 
       return stripInlineDiffChrome(value)
@@ -1341,7 +1358,7 @@ export function toolCopyPayload(part: ToolPart, view: ToolView): { label: string
 
   if (isFileEditTool(part.toolName)) {
     if (view.inlineDiff.trim()) {
-      return { label: copy.file, text: view.inlineDiff }
+      return { label: translateNow('assistant.tool.copyDiff'), text: view.inlineDiff }
     }
 
     const path = fileEditPath(args, result)
@@ -1614,7 +1631,7 @@ export function buildToolView(part: ToolPart, inlineDiff: string): ToolView {
     inlineDiff,
     inlineReview:
       observedEdit && status === 'success' && /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m.test(inlineDiff)
-        ? { path: explicitEditPath(argsRecord, resultRecord) }
+        ? { path: fileEditPath(argsRecord, resultRecord) }
         : undefined,
     previewTarget: toolPreviewTarget(part.innerToolName || part.toolName, argsRecord, resultRecord),
     rendersAnsi: rendersAnsi || undefined,

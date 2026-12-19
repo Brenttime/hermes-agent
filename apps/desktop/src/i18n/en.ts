@@ -4849,6 +4849,7 @@ export const en: Translations = {
       copyUrl: 'Copy URL',
       copyResults: 'Copy results',
       copyQuery: 'Copy query',
+      copyDiff: 'Copy diff',
       copyFile: 'Copy file',
       copyPath: 'Copy path',
       failedCalls: (count: number) => `${count} tool call${count === 1 ? '' : 's'} failed`,

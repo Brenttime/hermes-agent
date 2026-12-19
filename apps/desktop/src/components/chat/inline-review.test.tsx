@@ -66,6 +66,14 @@ describe('inline editor review', () => {
     expect(screen.getByText('1 / 2')).toBeTruthy()
   })
 
+  it('marks the keyboard destination even when both hunks fit the expanded editor', () => {
+    const patch = ['@@ -0,0 +1,12 @@', ...Array(12).fill('+first'), '@@ -9 +21 @@', '-last'].join('\n')
+    const { container } = render(<FileDiffPanel diff={patch} inlineReview={{}} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Expand' }))
+    fireEvent.keyDown(screen.getByRole('region'), { key: 'F7' })
+    expect(container.querySelector('[aria-current="location"]')?.textContent).toContain('last')
+  })
+
   it('keeps syntax colors inside the same rows once Shiki loads', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const { container } = render(

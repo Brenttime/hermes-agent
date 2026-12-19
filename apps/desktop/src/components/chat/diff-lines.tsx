@@ -587,7 +587,7 @@ function InlineReview({ actions, chunks, className, language, lines, rowWindow }
   const tokens = useDiffTokens(lines, language)
   const { afterRows, beforeRows, onScroll, scrollerRef } = rowWindow
   const [expanded, setExpanded] = React.useState(false)
-  const [selected, setSelected] = React.useState(0)
+  const [selected, setSelected] = React.useState<number | null>(null)
   const { columns, starts } = React.useMemo(() => {
     const starts = [0]
     let largest = 99
@@ -601,7 +601,7 @@ function InlineReview({ actions, chunks, className, language, lines, rowWindow }
 
     return { columns: `repeat(2, ${String(largest).length + 1}ch) 2.5ch`, starts }
   }, [lines])
-  const active = Math.min(selected, starts.length - 1)
+  const active = Math.min(selected ?? 0, starts.length - 1)
   const multiple = starts.length > 1
   const expandLabel = expanded ? t.common.collapse : t.common.expand
 
@@ -720,7 +720,14 @@ function InlineReview({ actions, chunks, className, language, lines, rowWindow }
 
               return (
                 <div
-                  className={cn('flex h-[20px] leading-[20px]', DIFF_KIND_TINT[line.kind])}
+                  aria-current={current ? 'location' : undefined}
+                  className={cn(
+                    'flex h-[20px] leading-[20px]',
+                    DIFF_KIND_TINT[line.kind],
+                    // An expanded editor may already fit both hunks: a jump
+                    // still needs a visible destination when scrollTop clamps.
+                    current && selected !== null && 'ring-2 ring-inset ring-(--ui-accent)'
+                  )}
                   data-diff-kind={line.kind}
                   key={index}
                 >

@@ -4300,6 +4300,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       copyUrl: string
       copyResults: string
       copyQuery: string
+      copyDiff: string
       copyFile: string
       copyPath: string
       failedCalls: (count: number) => string

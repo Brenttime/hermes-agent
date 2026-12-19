@@ -308,6 +308,25 @@ describe('buildToolView file edit diffs', () => {
     ).toBeTruthy()
   })
 
+  it('uses only complete path metadata for an observed subtitle, never patch paths or prose', () => {
+    const inline_diff = `Freehand · observed worktree change · job-private\n${patchDiff}`
+    const observed = (preview?: string) =>
+      buildToolView(
+        part({
+          toolName: 'edit_file',
+          result: {},
+          toolResultMetadata: { preview, inline_diff }
+        }),
+        patchDiff
+      )
+
+    expect(observed('src/trail.py').inlineReview?.path).toBe('src/trail.py')
+    expect(observed('src/trail.py').subtitle).toBe('src/trail.py')
+    expect(observed().inlineReview?.path).toBe('')
+    expect(observed('Edited trail.py').inlineReview?.path).toBe('')
+    expect(observed('.../trail.py').inlineReview?.path).toBe('')
+  })
+
   it('suppresses raw patch args when a diff is available', () => {
     const view = buildToolView(
       part({

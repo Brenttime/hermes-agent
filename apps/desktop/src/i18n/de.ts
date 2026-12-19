@@ -5460,6 +5460,7 @@ export const deOverrides = {
       copyUrl: 'URL kopieren',
       copyResults: 'Ergebnisse kopieren',
       copyQuery: 'Abfrage kopieren',
+      copyDiff: 'Diff kopieren',
       copyFile: 'Datei kopieren',
       copyPath: 'Pfad kopieren',
       failedCalls: count => `${count} Tool-Aufruf${count === 1 ? '' : 'e'} fehlgeschlagen`,

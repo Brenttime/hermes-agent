@@ -3750,6 +3750,7 @@ export const jaOverrides = {
       copyUrl: 'URL をコピー',
       copyResults: '結果をコピー',
       copyQuery: 'クエリをコピー',
+      copyDiff: '差分をコピー',
       copyFile: 'ファイルをコピー',
       copyPath: 'パスをコピー',
       failedCalls: (count: number) => `失敗したツール呼び出し: ${count}`,

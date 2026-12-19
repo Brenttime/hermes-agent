@@ -382,6 +382,7 @@ export const zhHantAssistant = {
       copyUrl: '複製 URL',
       copyResults: '複製結果',
       copyQuery: '複製查詢',
+      copyDiff: '複製差異',
       copyFile: '複製檔案',
       copyPath: '複製路徑',
       failedCalls: (count: number) => `${count} 次工具呼叫失敗`,

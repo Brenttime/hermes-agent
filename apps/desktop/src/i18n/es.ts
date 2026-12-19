@@ -5442,6 +5442,7 @@ export const esOverrides = {
       copyUrl: 'Copiar URL',
       copyResults: 'Copiar resultados',
       copyQuery: 'Copiar consulta',
+      copyDiff: 'Copiar diferencias',
       copyFile: 'Copiar archivo',
       copyPath: 'Copiar ruta',
       failedCalls: (count: number) =>
