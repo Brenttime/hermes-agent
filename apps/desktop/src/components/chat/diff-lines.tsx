@@ -588,18 +588,23 @@ function InlineReview({ actions, chunks, className, language, lines, rowWindow }
   const { afterRows, beforeRows, onScroll, scrollerRef } = rowWindow
   const [expanded, setExpanded] = React.useState(false)
   const [selected, setSelected] = React.useState<number | null>(null)
-  const { columns, starts } = React.useMemo(() => {
+  const { columns, starts, targets } = React.useMemo(() => {
     const starts = [0]
+    const targets: number[] = []
     let largest = 99
 
     lines.forEach((line, index) => {
       if (line.gap != null) {
         starts.push(index + 1)
+      } else if (line.kind !== 'context') {
+        // Keep the leading context in view but mark the first actual change,
+        // never a blank line that happens to start the hunk.
+        targets[starts.length - 1] ??= index
       }
       largest = Math.max(largest, line.oldNo ?? 0, line.newNo ?? 0)
     })
 
-    return { columns: `repeat(2, ${String(largest).length + 1}ch) 2.5ch`, starts }
+    return { columns: `repeat(2, ${String(largest).length + 1}ch) 2.5ch`, starts, targets }
   }, [lines])
   const active = Math.min(selected ?? 0, starts.length - 1)
   const multiple = starts.length > 1
@@ -716,7 +721,7 @@ function InlineReview({ actions, chunks, className, language, lines, rowWindow }
               }
 
               const rowTokens = tokens?.[index]
-              const current = multiple && starts[active] === index
+              const current = multiple && targets[active] === index
 
               return (
                 <div
@@ -726,7 +731,7 @@ function InlineReview({ actions, chunks, className, language, lines, rowWindow }
                     DIFF_KIND_TINT[line.kind],
                     // An expanded editor may already fit both hunks: a jump
                     // still needs a visible destination when scrollTop clamps.
-                    current && selected !== null && 'ring-2 ring-inset ring-(--ui-accent)'
+                    current && selected !== null && 'ring-1 ring-inset ring-(--ui-accent)/50'
                   )}
                   data-diff-kind={line.kind}
                   key={index}

@@ -39,6 +39,7 @@ describe('inline editor review', () => {
       ['30', '', '−']
     ])
     expect(container.querySelector('[data-slot="diff-gap"]')?.textContent).toContain('15 lines')
+    expect(container.querySelector('[aria-current="location"]')?.getAttribute('data-diff-kind')).toBe('remove')
     expect(container.textContent).toContain('  before')
     expect(container.textContent).toContain('++i')
     expect(container.textContent).not.toContain('@@')

@@ -25,6 +25,11 @@ const part = (overrides: Partial<ToolPart>): ToolPart => ({
   ...overrides
 })
 
+it.each(['freehand_run', 'freehand_follow'])('labels %s as one job, not a second launch or success', toolName => {
+  expect(buildToolView(part({ toolName, result: undefined }), '').title).toBe('Running Freehand')
+  expect(buildToolView(part({ toolName, result: { continue_follow: true } }), '').title).toBe('Freehand')
+})
+
 afterEach(() => {
   setRuntimeI18nLocale('en')
 })

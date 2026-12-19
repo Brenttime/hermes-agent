@@ -270,6 +270,20 @@ const PREFIX_META: { icon?: string; labelKey: string; prefix: string; tone: Tool
 ]
 
 function toolMeta(name: string): ToolMeta {
+  // These are two windows on one coding job. Never turn a follow into a
+  // second launch in the UI, or treat completion of a window as job success.
+  if (name === 'freehand_run' || name === 'freehand_follow') {
+    const action = translateNow('assistant.tool.actions.running')
+
+    return {
+      done: 'Freehand',
+      pending: translateNow('assistant.tool.titleTemplates.actionTarget', action, 'Freehand'),
+      pendingAction: action,
+      icon: 'code',
+      tone: 'file'
+    }
+  }
+
   if (isToolTitleKey(name)) {
     const meta = TOOL_META[name]
 
